@@ -140,7 +140,9 @@ function operatorTensorGuide(op,sample,model,block,config){
   const rows=(tensors,labels,axes)=>tensors.map((t,i)=>({tensor:t,label:labels[i],axes:axes[i]}));
   const guide=(summary,steps,inputLabels,outputLabels,inputAxes,outputAxes,flow)=>({
     summary,steps,flow,inputs:rows(inputs,inputLabels,inputAxes),outputs:rows(outputs,outputLabels,outputAxes)});
-  const same=(summary,steps,labels,axes=hidden)=>guide(summary,steps,labels,['Result'],inputs.map(()=>axes),[axes],
+  // A tree parent adds several children, so it can show more operands and results than one pair.
+  const same=(summary,steps,labels,axes=hidden)=>guide(summary,steps,inputs.map((_,i)=>labels[Math.min(i,labels.length-1)]),
+    outputs.length>1?outputs.map((_,i)=>`Result ${i+1}`):['Result'],inputs.map(()=>axes),outputs.map(()=>axes),
     inputs.map(dims).join(' with ')+' → '+outputs.map(dims).join(', '));
   const norm=key.match(/^(norm[12]|head\.norm)\.(square|mean|scale|output)$/);
   if(norm){
@@ -235,7 +237,7 @@ function operatorTensorGuide(op,sample,model,block,config){
     key.endsWith('.up')?'Receiving preserves the feature values and shape. The parent adds it in the separate local sum operation.':'Every rank receives the same complete result; copying does not change any feature values.'],[key.endsWith('.up')?'Child TP partial':'Complete TP sum']);
   if(/^(attention_reduce|ffn_reduce)\.tree_sum$/.test(key))return same('Add a received child partial to the parent’s partial.',[
     `Add corresponding features of the two ${last(outputs[0])}-feature vectors after the receive has completed. This step is local SIMD.`,
-    `A parent repeats this for each child. After the root's last add, its vector is the sum of all ${tpWord()} ranks.`],['Parent partial','Received child partial']);
+    `A parent repeats this for each child. After the root's last add, its vector is the sum of all ${tpWord()} ranks.`],['Parent partial','Received child partial or running sum']);
   if(key==='routing_weights')return guide('Normalize the fixed selected experts’ weights in a full expert-width vector.',[
     `The input has ${last(inputs[0])} expert scores per token. This saved performance run uses ${config.expert_routes?'provided':'synthetic balanced'} expert assignments, rather than computing a learned top-k decision.`,
     `Normalize only the ${model.num_experts_per_tok} selected expert scores. Store their weights in the matching expert columns and put zero in the other columns.`,

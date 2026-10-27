@@ -121,7 +121,7 @@ function renderTopology(){
     svg+=`<g role="button" tabindex="0" data-chip="${chip}" aria-label="Chiplet ${chip}, pipeline stage ${s+1}, tensor rank ${rank}${a.label?', '+esc(a.label):''}"><title>C${chip}: ${esc(a.slice||a.label||`Stage ${s+1}, TP rank ${rank}`)}</title><rect x="${x-38}" y="${y-34}" width="76" height="75" rx="7" fill="${a.active?'#e3f0e7':'#fff'}" stroke="${colors[s]}" stroke-opacity="${chosen||a.active?1:.38}" stroke-width="${chosen?3:a.active?2:1}"/><text class="chip-id" x="${x}" y="${y-9}" text-anchor="middle">C${chip}${D.topology.host_chiplets.includes(chip)?' ★':''}</text><text class="chip-small" x="${x}" y="${y+8}" text-anchor="middle">${esc(rankLabel)}</text>${a.label?`<text class="chip-activity" x="${x}" y="${y+24}" text-anchor="middle">${esc(a.label)}</text>`:''}</g>`;
   }
   const width=160+(HW.columns-1)*113+131,height=63+(HW.rows-1)*116+119;
-  svg+=`<text x="${(160+pos(CHIPS-1)[0])/2-8}" y="${height-27}" text-anchor="middle" class="chip-small">D2D · 256 GB/s per port, per direction</text>`;
+  svg+=`<text x="${(160+pos(CHIPS-1)[0])/2-8}" y="${height-27}" text-anchor="middle" class="chip-small">D2D · ${num(HW.d2d_bandwidth_Bps/1e9)} GB/s per port, per direction</text>`;
   $('topology').setAttribute('viewBox',`0 0 ${width} ${height}`);
   $('topology').innerHTML=svg;
   $('topology').querySelectorAll('[data-chip]').forEach(el=>{
@@ -211,7 +211,7 @@ function renderLayerGraph(){
     el.onclick=activate;el.onkeydown=e=>{if(e.key==='Enter'||e.key===' '){e.preventDefault();activate();}};
   });
   const activeExperts=[...new Set(D.operators[`l${state.layer}:expert.dispatch`].instances.map(i=>i.expert_id))];
-  $('layer-graph-caption').textContent=`Layer ${state.layer+1} · ${block().attention_tokens===D.config.context_tokens+1?'full':'sliding-window'} attention · ${num(block().attention_tokens)} cached tokens · active experts ${activeExperts.join(', ')}. Stage input contains individually selectable input and TP broadcast steps.`;
+  $('layer-graph-caption').textContent=`Layer ${state.layer+1} · ${block().attention_tokens===D.config.context_tokens+1?'full':'sliding-window'} attention · ${num(block().attention_tokens)} cached tokens · active experts ${activeExperts.join(', ')}`;
   const scroll=$('layer-flow').parentElement;
   scroll.classList.toggle('expanded',state.graphExpanded);
   $('toggle-layer-graph').textContent=state.graphExpanded?'Compact graph':'Show complete graph';
@@ -314,13 +314,13 @@ function renderLesson(){
   let html;
   if(state.step===0){
     const hosts=D.topology.host_chiplets.map(c=>'C'+c).join(' and ');
-    const layout=HW.rows===6?'<p class="note">This 6×6 array extends CAL, which specifies only the 4×4 device. Each 3×3 quadrant is one PP stage and TP9 group; its D2D links form a ladder (perimeter ring plus middle row), so every chiplet keeps at most three ports. Adjacent quadrants share two links, and PP relays use the outer ones. With eight KV heads over nine ranks, one rank per stage skips attention and only relays TP sums.</p>':'';
-    html=`<p class="eyebrow">01 / ARCHITECTURE</p><h2>Chiplet architecture</h2><p>The physical D2D network connects ${CHIPS} cHBM chiplets. ${TP} TP chiplets cooperate within each of ${D.stages.length} PP stages.</p>`;
-    html+=`<div class="fact-row"><div class="fact"><strong>${CHIPS}</strong>cHBM chiplets</div><div class="fact"><strong>${num(CHIPS*HW.hbm_capacity_bytes/1e9)} GB</strong>total HBM capacity</div><div class="fact"><strong>${num(+(CHIPS*HW.hbm_bandwidth_Bps/1e12).toFixed(2))} TB/s</strong>aggregate HBM bandwidth</div></div><h3>Local chiplet resources</h3><div class="chip-inside"><div class="hbm-block"><b>HBM4</b>36 GB · 2.75 TB/s</div><div class="pes">${[0,1,2,3].map(i=>`<div>PE ${i}<small>DMA · Tensor · SIMD</small></div>`).join('')}</div></div><p>Four PEs share local memory and NoC: each has one HBM / NoC port with a quarter of the chiplet bandwidth, so their transfers run concurrently. Each PE overlaps a tile group's DMA, Tensor and SIMD work; as in FuseMax, the Tensor array also runs softmax's max, exp and sum. The three D2D ports transmit concurrently and do not consume local HBM / NoC bandwidth. Tensor throughput is 22 TFLOPS per chiplet, split across its PEs in the coarse descriptor model.</p>${layout}<p class="note">${hosts} connect to the host. The physical ports stay fixed as logical TP/PP groups are explored.</p>`;
+    const layout=HW.rows===6?'<p class="note">A 6×6 extension of CAL: each 3×3 quadrant is one PP stage and TP9 group, linked as a ladder (perimeter ring plus middle row) with at most three D2D ports per chiplet. With eight KV heads over nine ranks, one rank per stage skips attention.</p>':'';
+    html=`<h2>Chiplet architecture</h2><p>The physical D2D network connects ${CHIPS} cHBM chiplets. ${TP} TP chiplets cooperate within each of ${D.stages.length} PP stages.</p>`;
+    html+=`<div class="fact-row"><div class="fact"><strong>${CHIPS}</strong>cHBM chiplets</div><div class="fact"><strong>${num(CHIPS*HW.hbm_capacity_bytes/1e9)} GB</strong>total HBM capacity</div><div class="fact"><strong>${num(+(CHIPS*HW.hbm_bandwidth_Bps/1e12).toFixed(2))} TB/s</strong>aggregate HBM bandwidth</div></div><h3>Local chiplet resources</h3><div class="chip-inside"><div class="hbm-block"><b>HBM4</b>36 GB · 2.75 TB/s</div><div class="pes">${[0,1,2,3].map(i=>`<div>PE ${i}<small>DMA · Tensor · SIMD</small></div>`).join('')}</div></div><p>Four PEs share local memory and NoC: each has one HBM / NoC port with a quarter of the chiplet bandwidth, so their transfers run concurrently. Each PE overlaps a tile group's DMA, Tensor and SIMD work; as in FuseMax, the Tensor array also runs softmax's max, exp and sum. The three D2D ports transmit concurrently and do not consume local HBM / NoC bandwidth. Tensor throughput is 22 TFLOPS per chiplet, split across its PEs in the coarse descriptor model.</p>${layout}<p class="note">${hosts} connect to the host.</p>`;
     $('lesson').innerHTML=html;return;
   }
   if(!isOperatorView())return;
-  $('lesson').innerHTML=`<p class="eyebrow">02 / OPERATORS</p><h2>Operator mapping and execution</h2><p>Select a layer and operation. Follow its tensor shapes, TP placement and local execution or physical communication phases.</p>`+
+  $('lesson').innerHTML=`<h2>Operator mapping and execution</h2>`+
     operatorControls()+(operator().messages.length?'':`<details id="operator-placement" class="operator-placement" ${state.placementExpanded?'open':''}><summary>TP placement across ${TP} chiplets</summary>${renderMapping()}</details>`)+
     `<section class="operator-execution"><h3>Execution and data movement</h3>${renderCommunication()}</section>`;
   wireOperatorControls();wireCommunication();
@@ -366,13 +366,10 @@ function fillRunText(){
   $('period').textContent=D.summary.steady_state_period_s?time(D.summary.steady_state_period_s):'Not measured';
   $('map-eyebrow').textContent=cal?'PHYSICAL DEVICE · CAL FIGURE 2':`PHYSICAL DEVICE · ${array} EXTENSION`;
   $('link-count').textContent=`${D.topology.physical_d2d_links.length/2} physical links`;
-  $('mapping-source').textContent=cal?'CAL Figure 2 defines this physical array; Figure 3 defines TP4 / PP4.':
-    `This ${array} array extends CAL Figures 2 and 3: four quadrant stages run ${mapping} over ladder D2D links, which CAL does not specify.`;
   $('footer-mapping').textContent=`Single device · ${array} · ${mapping} · coarse system model`;
   $('trace-download').href=RUN?.trace||'run.json.gz';
 }
 fillRunText();
-$('artifact-hash').textContent='Full run SHA-256: '+D.provenance.artifact_sha256;
 for(const id of ['route-from','route-to'])$(id).innerHTML=Array.from({length:CHIPS},(_,i)=>`<option value="${i}">C${i}</option>`).join('');
 [$('route-from').value,$('route-to').value]=D.topology.host_chiplets;
 $('check-route').onclick=()=>{
