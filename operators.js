@@ -48,8 +48,9 @@ function describeOperator(op, model, block, boundary){
     if(key==='input.broadcast'||key==='stage.broadcast')return item('TP input broadcast',entry?'input':'output','broadcast',`One [1, ${d}] vector → ${T} identical TP inputs`,`The incoming chiplet forwards the activation along the physical tree. This happens once at a stage entry; layers within a stage retain the ${ranks} local copies.`);
     if(key==='stage.relay')return item(entry?'Incoming PP relay':'Outgoing PP relay',entry?'input':'output','relay',`[1, ${d}] → next PP stage`,`Only the final layer of a PP stage relays its activation. The next stage broadcasts the received vector to its ${ranks} TP ranks.`);
     if(key==='head.projection')return item('LM head projection','output','vocab',`[1, ${d}] × [${d}, ${countText('vocabulary')}] → one vocabulary shard`,`Each rank owns a contiguous 1/${T} share of the vocabulary columns. All ranks consume the same normalized final activation.`);
-    if(key==='head.gather')return item('Gather vocabulary shards','output','gather',`${T} vocabulary shards → host-connected chiplet`,`${T-1} remote shards travel to the host-connected chiplet; its own shard remains local. These transfers are gather operations, so their values are concatenated, not summed.`);
-    if(key==='head.concatenate')return item('Concatenate logits','output','master',`${T} shards × ${countText('vocabulary')} columns → ${model.vocab_size} logits`,`The host-connected chiplet concatenates the ${ranks} vocabulary slices in TP rank order.`);
+    if(key==='head.gather')return item('Gather vocabulary shards','output','gather',`${T} vocabulary shards → C${op.messages[0].route.at(-1)}`,`The gather chiplet in the final stage keeps its own shard and receives ${T-1} remote shards.`);
+    if(key==='head.concatenate')return item('Concatenate logits','output','master',`${T} shards → ${model.vocab_size} logits`,`C${op.instances[0].chiplet_id} concatenates the ${ranks} vocabulary slices in TP rank order.`);
+    if(key==='head.forward')return item('Forward logits to output port','output','relay',`C${op.messages[0].route[0]} → C${op.messages[0].route.at(-1)}`,'The host output port lies outside the final stage. The gather chiplet sends the complete logits to that port over D2D.');
     if(key==='head.host')return item('Host logits output','output','host',`${model.vocab_size} logits → host`,'The completed logits leave the host-connected chiplet. Sampling is outside this saved run.');
   }
   const norm=key.match(/^(norm[12]|head\.norm)\.(square|mean|scale|output)$/);
@@ -263,19 +264,20 @@ function operatorTensorGuide(op,sample,model,block,config){
     'Both inputs already have the full hidden width and are local to the same chiplet.',
     'Add corresponding features. This preserves the activation shape for the next block or layer.'],['Residual activation','Complete block result']);
   if(key==='head.concatenate')return guide('Join the vocabulary shards along their column axis.',[
-    `Each of the ${inputs.length} inputs contains ${last(inputs[0])} different vocabulary columns. They have already been gathered on the master chiplet.`,
-    `Concatenate in TP rank order: ${inputs.length} × ${last(inputs[0])} = ${last(outputs[0])} vocabulary logits. Batch and token axes stay unchanged.`,
-    'Columns are placed next to each other; values are not added.'],inputs.map((_,i)=>`TP ${i} vocabulary shard`),['Complete vocabulary logits'],inputs.map(()=>['batch','tokens','local vocabulary columns']),[['batch','tokens','all vocabulary columns']],`${inputs.length} × ${dims(inputs[0])} → concatenate columns → ${dims(outputs[0])}`);
+    `C${sample.chiplet_id} holds all ${inputs.length} vocabulary shards. Each covers a different range of columns.`,
+    `Append columns in TP rank order. The shard widths add up to ${inputs.map(last).join(' + ')} = ${last(outputs[0])} logits.`,
+    'The batch and token axes stay unchanged.'],inputs.map((_,i)=>`TP ${i} vocabulary shard`),['Complete vocabulary logits'],inputs.map(()=>['batch','tokens','local vocabulary columns']),[['batch','tokens','all vocabulary columns']],`${inputs.length} shards → concatenate columns → ${dims(outputs[0])}`);
   const transfers={
     'input.host':['Copy the host activation into master-chiplet HBM.','Embedding computation is outside this saved run.'],
     'input.broadcast':['Copy the incoming activation to the TP ranks.','Each destination gets the same full hidden-width activation; copying does not split or add its features.'],
     'stage.broadcast':['Copy the received PP activation to the new stage’s TP ranks.',`The ${tpWord()} ranks receive full hidden-width replicas before executing their local shards.`],
     'stage.relay':['Copy the completed layer activation to the next PP stage.',`The next stage broadcasts this vector to its ${tpWord()} TP ranks.`],
-    'head.gather':['Copy one vocabulary shard to the master chiplet.',`Keep its vocabulary columns intact. A later concatenate operation joins the ${tpWord()} disjoint shards.`],
+    'head.gather':['Copy one vocabulary shard to the gather chiplet.',`Keep its vocabulary columns intact. A later concatenate operation joins the ${tpWord()} disjoint shards.`],
+    'head.forward':['Forward all logits to the host-connected chiplet.','The final stage has already joined the vocabulary shards. This D2D transfer delivers the full vector to the output port before the host reads it.'],
     'head.host':['Copy the complete vocabulary logits to the host.','Host sampling is outside this trace.']
   };
   if(transfers[key]){
-    const axis=key==='head.gather'?['batch','tokens','local vocabulary columns']:key==='head.host'?['batch','tokens','all vocabulary columns']:hidden;
+    const axis=key==='head.gather'?['batch','tokens','local vocabulary columns']:['head.forward','head.host'].includes(key)?['batch','tokens','all vocabulary columns']:hidden;
     return guide(transfers[key][0],[transfers[key][1],'The selected message preserves tensor values and shape; its route is shown above.'],
       inputs.map(()=>'Source tensor'),outputs.map(()=>'Destination tensor'),inputs.map(()=>axis),outputs.map(()=>axis),`${dims(inputs[0])} → copy → ${dims(outputs[0])}`);
   }
@@ -364,9 +366,10 @@ function operatorFormula(op,model,block,config){
     'stage.broadcast':[[`Xr ← Xentry  for r = 0…${tpRanks()-1}`],'The next stage broadcasts its received PP activation.'],
     'stage.relay':[['Xstage+1,entry ← Xstage,last'],'Relay copies the completed activation to the next PP stage.'],
     'head.projection':[['logitsr = Xfinal_norm WLM,r'],'Each rank owns one vocabulary-column shard; this is not a partial sum.'],
-    'head.gather':[['master_buffer[r] ← logitsr'],'Gather preserves each vocabulary shard; it does not add shard values.'],
+    'head.gather':[['gather_buffer[r] ← logitsr'],'The gather chiplet keeps the columns from each rank together.'],
     'head.concatenate':[[`logits = concat(logits0, …, logits${tpRanks()-1})`],'Concatenate vocabulary columns in TP rank order.'],
-    'head.host':[['logitshost ← logitsmaster'],'Return the complete logits; host sampling is outside the trace.']
+    'head.forward':[['logitsport ← logitsgather'],'Copy the full vector from the gather chiplet to the host output port.'],
+    'head.host':[['logitshost ← logitsport'],'Return the complete logits to the host. Sampling is outside the trace.']
   };
   if(boundary[key])return result(...boundary[key]);
   throw new Error('Missing operator formula: '+key);

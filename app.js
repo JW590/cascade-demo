@@ -314,9 +314,10 @@ function renderLesson(){
   let html;
   if(state.step===0){
     const hosts=D.topology.host_chiplets.map(c=>'C'+c).join(' and ');
-    const layout=HW.rows===6?'<p class="note">A 6×6 extension of CAL: each 3×3 quadrant is one PP stage and TP9 group, linked as a ladder (perimeter ring plus middle row) with at most three D2D ports per chiplet. With eight KV heads over nine ranks, one rank per stage skips attention.</p>':'';
+    const capacity=HW.hbm_capacity_bytes/2**30,bandwidth=HW.hbm_bandwidth_Bps/1e12;
+    const layout=HW.rows===6?'<p class="note">The 6×6 network has nine 2×2 rings. One link joins each pair of neighboring rings. Each 3×3 quadrant runs a TP9 pipeline stage, so some routes cross stage boundaries. Ranks 1–8 each own one KV head. Rank 0 skips attention and relays partial sums.</p>':'';
     html=`<h2>Chiplet architecture</h2><p>The physical D2D network connects ${CHIPS} cHBM chiplets. ${TP} TP chiplets cooperate within each of ${D.stages.length} PP stages.</p>`;
-    html+=`<div class="fact-row"><div class="fact"><strong>${CHIPS}</strong>cHBM chiplets</div><div class="fact"><strong>${num(CHIPS*HW.hbm_capacity_bytes/1e9)} GB</strong>total HBM capacity</div><div class="fact"><strong>${num(+(CHIPS*HW.hbm_bandwidth_Bps/1e12).toFixed(2))} TB/s</strong>aggregate HBM bandwidth</div></div><h3>Local chiplet resources</h3><div class="chip-inside"><div class="hbm-block"><b>HBM4</b>36 GB · 2.75 TB/s</div><div class="pes">${[0,1,2,3].map(i=>`<div>PE ${i}<small>DMA · Tensor · SIMD</small></div>`).join('')}</div></div><p>Four PEs share local memory and NoC: each has one HBM / NoC port with a quarter of the chiplet bandwidth, so their transfers run concurrently. Each PE overlaps a tile group's DMA, Tensor and SIMD work; as in FuseMax, the Tensor array also runs softmax's max, exp and sum. The three D2D ports transmit concurrently and do not consume local HBM / NoC bandwidth. Tensor throughput is 22 TFLOPS per chiplet, split across its PEs in the coarse descriptor model.</p>${layout}<p class="note">${hosts} connect to the host.</p>`;
+    html+=`<div class="fact-row"><div class="fact"><strong>${CHIPS}</strong>cHBM chiplets</div><div class="fact"><strong>${num(CHIPS*capacity)} GiB</strong>total HBM capacity</div><div class="fact"><strong>${num(CHIPS*bandwidth)} TB/s</strong>aggregate HBM bandwidth</div></div><h3>Local chiplet resources</h3><div class="chip-inside"><div class="hbm-block"><b>HBM4</b>${num(capacity)} GiB · ${num(bandwidth)} TB/s</div><div class="pes">${[0,1,2,3].map(i=>`<div>PE ${i}<small>DMA · Tensor · SIMD</small></div>`).join('')}</div></div><p>Four PEs share local memory and NoC: each has one HBM / NoC port with a quarter of the chiplet bandwidth, so their transfers run concurrently. Each PE overlaps a tile group's DMA, Tensor and SIMD work; as in FuseMax, the Tensor array also runs softmax's max, exp and sum. Up to three D2D ports transmit concurrently and do not consume local HBM / NoC bandwidth. Tensor throughput is ${num(HW.tensor_flops_per_chiplet/1e12)} TFLOPS per chiplet, split across its PEs in the coarse descriptor model.</p>${layout}<p class="note">${hosts} connect to the host.</p>`;
     $('lesson').innerHTML=html;return;
   }
   if(!isOperatorView())return;
@@ -361,6 +362,7 @@ function renderArraySwitch(){
 function fillRunText(){
   const mapping=`TP${TP} / PP${D.stages.length}`,array=`${HW.rows}×${HW.columns}`,cal=HW.rows===4;
   $('intro-eyebrow').textContent=`GPT-OSS-120B · ${array} · ${mapping}`;
+  $('run-model').textContent=`GPT-OSS-120B · ${D.provenance.expert_weight_format.toUpperCase()} experts`;
   $('run-mapping').textContent=`${array} · TP ${TP} × PP ${D.stages.length} · ${D.config.model.num_hidden_layers} layers`;
   $('latency').textContent=time(D.summary.latency_s);
   $('period').textContent=D.summary.steady_state_period_s?time(D.summary.steady_state_period_s):'Not measured';

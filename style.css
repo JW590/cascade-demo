@@ -211,3 +211,15 @@ button:disabled{opacity:.45;cursor:default}
 .results-panel .breakdown-heading h3{margin:0}
 .breakdown-batch{font-size:15px;color:var(--muted)}
 .breakdown-batch select{margin-left:6px;border:1px solid var(--border);border-radius:5px;background:#fff;padding:6px 8px;font-size:15px;color:var(--ink)}
+.sweep-svg{width:100%;height:auto;display:block}
+.sweep-svg .axis-label{font-size:12px;fill:var(--muted)}
+.sweep-svg .axis-title{font-size:13px;fill:var(--muted)}
+.sweep-svg .result-hit{cursor:pointer;outline:none}
+.sweep-svg .result-hit:focus-visible{stroke:#d79d35;stroke-width:2}
+.results-panel h4.sweep-table-title{font-family:'Space Grotesk',Arial,sans-serif;font-weight:500;font-size:16px;margin:22px 0 6px;color:var(--ink)}
+.metric-switch{display:inline-flex;border:1px solid var(--border);border-radius:7px;overflow:hidden;margin:14px 0 4px}
+.metric-switch button{border:0;background:#fff;color:var(--muted);font:inherit;font-size:14px;padding:7px 14px;cursor:pointer}
+.metric-switch button+button{border-left:1px solid var(--border)}
+.metric-switch button[aria-pressed="true"]{background:var(--green);color:#fff}
+.metric-switch button:focus-visible{outline:2px solid #d79d35;outline-offset:-2px}
+.sweep-svg .axis-note{font-size:10.5px;fill:#a0522d}
